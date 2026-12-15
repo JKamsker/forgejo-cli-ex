@@ -31,8 +31,11 @@ Password via stdin (preferred over `--password`):
 echo "my-password" | fj-ex auth login --host forge.example.com --username my-user --password-stdin
 ```
 
-Two-factor passcodes are requested only when Forgejo redirects to the 2FA form. For scripts, use
-`--otp-stdin`, `--otp`, or `FJ_OTP`; passcodes are not stored.
+Two-factor passcodes are requested only when Forgejo redirects to the 2FA form. An account with a
+security key is sent to the security-key page first; fj-ex then asks for the TOTP passcode if the
+account also has TOTP enrolled. fj-ex cannot use a security key, so an account with only a
+security key needs an imported browser session (`--session-cookie-stdin`) or an API token. For
+scripts, use `--otp-stdin`, `--otp`, or `FJ_OTP`; passcodes are not stored.
 
 ```sh
 printf "my-password\n123456\n" | fj-ex auth login --host forge.example.com --username my-user --password-stdin --otp-stdin

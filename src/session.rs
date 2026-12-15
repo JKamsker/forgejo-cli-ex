@@ -331,6 +331,16 @@ impl UiSession {
             .wrap_err("failed to post login form")?;
 
         if is_two_factor_url(self.request_base_url(), login_resp.url()) {
+            if is_webauthn_url(self.request_base_url(), login_resp.url()) {
+                let webauthn_html = login_resp
+                    .text()
+                    .await
+                    .wrap_err("failed to read security key html")?;
+                if !webauthn_page_offers_totp(&webauthn_html) {
+                    return Err(security_key_only_error(username, &self.base_url));
+                }
+            }
+
             let Some(passcode) = otp else {
                 return Ok(LoginResult::TwoFactorRequired);
             };
@@ -569,6 +579,14 @@ pub fn no_ui_login_error(base_url: &str, entry: Option<&store::StoreEntry>) -> e
     )
 }
 
+fn security_key_only_error(username: &str, base_url: &str) -> eyre::Report {
+    eyre!(
+        "'{username}' on '{base_url}' has only a security key as second factor, which fj-ex cannot use. \
+         Enroll TOTP for the account, import a browser session (`fj-ex auth login --host {base_url} --session-cookie-stdin`), \
+         or provide an API token (`fj-ex auth login --host {base_url} --token-stdin`)."
+    )
+}
+
 fn is_auth_challenge_url(base_url: &str, url: &Url) -> bool {
     is_login_url(base_url, url) || is_two_factor_url(base_url, url)
 }
@@ -627,9 +645,24 @@ fn is_login_url(base_url: &str, url: &Url) -> bool {
 }
 
 /// Matches `/user/two_factor` (and its sub-pages such as `/user/two_factor/scratch`)
-/// relative to the instance base path.
+/// relative to the instance base path, as well as `/user/webauthn`: accounts with a
+/// security key are sent there first after the password step, even when TOTP is
+/// also enrolled, and the pending session still accepts a TOTP code at
+/// `/user/two_factor`.
 fn is_two_factor_url(base_url: &str, url: &Url) -> bool {
     path_is_or_under(instance_relative_path(base_url, url), "/user/two_factor")
+        || is_webauthn_url(base_url, url)
+}
+
+/// Matches the security-key page `/user/webauthn` relative to the instance base path.
+fn is_webauthn_url(base_url: &str, url: &Url) -> bool {
+    path_is_or_under(instance_relative_path(base_url, url), "/user/webauthn")
+}
+
+/// Whether the security-key page links to the TOTP form, which Forgejo and Gitea
+/// only do when the account has TOTP enrolled.
+fn webauthn_page_offers_totp(html: &str) -> bool {
+    html.contains("/user/two_factor")
 }
 
 /// Returns `url`'s path relative to the base path of `base_url`
@@ -666,12 +699,24 @@ mod tests {
         let login = Url::parse("https://forge.example.com/user/login?redirect_to=%2F").unwrap();
         let two_factor = Url::parse("https://forge.example.com/user/two_factor").unwrap();
         let scratch = Url::parse("https://forge.example.com/user/two_factor/scratch").unwrap();
+        let webauthn = Url::parse("https://forge.example.com/user/webauthn").unwrap();
         let settings = Url::parse("https://forge.example.com/user/settings").unwrap();
 
         assert!(is_auth_challenge_url(base, &login));
         assert!(is_auth_challenge_url(base, &two_factor));
         assert!(is_auth_challenge_url(base, &scratch));
+        assert!(is_two_factor_url(base, &webauthn));
+        assert!(is_auth_challenge_url(base, &webauthn));
         assert!(!is_auth_challenge_url(base, &settings));
+    }
+
+    #[test]
+    fn webauthn_page_offers_totp_only_with_the_two_factor_link() {
+        let with_totp = r#"<a href="/user/two_factor">"#;
+        let without_totp = r#"<div id="webauthn-error" class="tw-hidden"></div>"#;
+
+        assert!(webauthn_page_offers_totp(with_totp));
+        assert!(!webauthn_page_offers_totp(without_totp));
     }
 
     #[test]
