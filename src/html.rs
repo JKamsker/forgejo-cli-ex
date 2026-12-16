@@ -27,6 +27,20 @@ pub fn get_input_value_by_name(html: &str, input_name: &str) -> Option<String> {
     None
 }
 
+/// Whether the page has an `<a>` whose `href` is exactly `href`.
+pub fn has_link_to(html: &str, href: &str) -> bool {
+    let Ok(anchor_re) = Regex::new(r#"(?is)<a\b[^>]*>"#) else {
+        return false;
+    };
+    for anchor in anchor_re.find_iter(html) {
+        if get_html_attribute_value(anchor.as_str(), "href").as_deref() == Some(href) {
+            return true;
+        }
+    }
+
+    false
+}
+
 /// Username of the signed-in user from the `/user/settings` profile form.
 pub fn get_settings_username(html: &str) -> Option<String> {
     get_input_value_by_name(html, "name")
@@ -73,6 +87,14 @@ mod tests {
         assert_eq!(get_settings_username(forgejo).as_deref(), Some("e2e"));
         assert_eq!(get_settings_username(gitea).as_deref(), Some("sso+user"));
         assert_eq!(get_settings_username(r#"<input name="q" value="x">"#), None);
+    }
+
+    #[test]
+    fn link_is_matched_by_exact_href_on_anchors_only() {
+        let html = r#"<link rel="manifest" href="/x/assets/manifest.json"><a class='item' href='/x/user/two_factor'>"#;
+        assert!(has_link_to(html, "/x/user/two_factor"));
+        assert!(!has_link_to(html, "/x/assets/manifest.json"));
+        assert!(!has_link_to(html, "/x/user"));
     }
 
     #[test]

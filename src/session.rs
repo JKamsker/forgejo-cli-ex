@@ -336,7 +336,7 @@ impl UiSession {
                     .text()
                     .await
                     .wrap_err("failed to read security key html")?;
-                if !webauthn_page_offers_totp(&webauthn_html) {
+                if !webauthn_page_offers_totp(self.request_base_url(), &webauthn_html) {
                     return Err(security_key_only_error(username, &self.base_url));
                 }
             }
@@ -660,9 +660,13 @@ fn is_webauthn_url(base_url: &str, url: &Url) -> bool {
 }
 
 /// Whether the security-key page links to the TOTP form, which Forgejo and Gitea
-/// only do when the account has TOTP enrolled.
-fn webauthn_page_offers_totp(html: &str) -> bool {
-    html.contains("/user/two_factor")
+/// only do when the account has TOTP enrolled. Matches the `<a>` link exactly so
+/// asset URLs under a base path of `/user/two_factor` do not count.
+fn webauthn_page_offers_totp(base_url: &str, html: &str) -> bool {
+    let base_path = Url::parse(base_url)
+        .map(|base| base.path().trim_end_matches('/').to_string())
+        .unwrap_or_default();
+    html::has_link_to(html, &format!("{base_path}/user/two_factor"))
 }
 
 /// Returns `url`'s path relative to the base path of `base_url`
@@ -712,11 +716,28 @@ mod tests {
 
     #[test]
     fn webauthn_page_offers_totp_only_with_the_two_factor_link() {
-        let with_totp = r#"<a href="/user/two_factor">"#;
+        let base = "https://forge.example.com";
+        let with_totp = r#"<a class="item" href="/user/two_factor">"#;
         let without_totp = r#"<div id="webauthn-error" class="tw-hidden"></div>"#;
+        let script_only = r#"<script>const u = "/user/two_factor";</script>"#;
 
-        assert!(webauthn_page_offers_totp(with_totp));
-        assert!(!webauthn_page_offers_totp(without_totp));
+        assert!(webauthn_page_offers_totp(base, with_totp));
+        assert!(!webauthn_page_offers_totp(base, without_totp));
+        assert!(!webauthn_page_offers_totp(base, script_only));
+    }
+
+    #[test]
+    fn webauthn_totp_detection_ignores_assets_under_a_two_factor_base_path() {
+        // Instance served under the base path `/user/two_factor`: every asset
+        // URL contains the substring, but only the real TOTP link counts.
+        let base = "https://apps.example.com/user/two_factor";
+        let manifest_only = r#"<link rel="manifest" href="/user/two_factor/assets/manifest.json">
+            <a href="/user/two_factor/">Home</a>"#;
+        let with_totp = r#"<link rel="manifest" href="/user/two_factor/assets/manifest.json">
+            <a href="/user/two_factor/user/two_factor">Use TOTP</a>"#;
+
+        assert!(!webauthn_page_offers_totp(base, manifest_only));
+        assert!(webauthn_page_offers_totp(base, with_totp));
     }
 
     #[test]
